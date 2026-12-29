@@ -489,14 +489,12 @@
       border: 1px solid #bae6fd;
     }
     .grammar-note-box {
-      background: #eff6ff;
-      border-left: 4px solid #2563eb;
-      padding: 9px 12px;
-      border-radius: 6px;
-      font-size: 0.92rem;
-      font-weight: 600;
-      color: #1e3a8a;
-      margin-bottom: 10px;
+      margin-bottom: 0;
+    }
+    .grammar-note-box:not(.hidden) + #explanation-text:not(.hidden) {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px dashed #e5d28c;
     }
 
     /* 音声再生ボックス */
