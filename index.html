@@ -219,6 +219,17 @@
       font-weight: bold;
       font-size: 0.76rem;
     }
+    /* 難易度ラベル配色 */
+    .label-pill {
+      padding: 2px 9px;
+      border-radius: 12px;
+      font-size: 0.76rem;
+      font-weight: bold;
+    }
+    .diff-basic { background: #dcfce7; color: #15803d; }
+    .diff-standard { background: #fef3c7; color: #b45309; }
+    .diff-advanced { background: #fce7f3; color: #be185d; }
+    .diff-other { background: #f1f5f9; color: #475569; }
 
     /* タイマーバー */
     .timer-wrapper { margin-bottom: 12px; }
@@ -477,6 +488,16 @@
       color: #075985;
       border: 1px solid #bae6fd;
     }
+    .grammar-note-box {
+      background: #eff6ff;
+      border-left: 4px solid #2563eb;
+      padding: 9px 12px;
+      border-radius: 6px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: #1e3a8a;
+      margin-bottom: 10px;
+    }
 
     /* 音声再生ボックス */
     .audio-box {
@@ -566,11 +587,12 @@
     <h1>📘 Next Stage 小テストアプリ</h1>
     <p style="font-size: 0.9rem; margin-top: 0;">端末内のExcelファイル（.xlsx / .xlsm / .xls）を選択してください。</p>
     <div style="font-size: 0.78rem; color: #475569; background: #f8fafc; padding: 11px; border-radius: 8px; border: 1px solid #e2e8f0;">
-      <strong>対応している列構成（A〜Q列）：</strong><br>
+      <strong>対応している列構成（A〜S列・旧A〜Q列も互換）：</strong><br>
       A:問題番号 / B:Part / C:章 / D:問題形式 / E:ポイント / F:問題文<br>
       G〜J:選択肢①〜④（語句整序はG列に <code>/</code> 区切り）<br>
-      K:解答 / L:完成英文 / M:解説 / N:日本語訳<br>
+      K:解答 / L:完成英文 / M:解説（空欄可） / N:日本語訳<br>
       O:習得度 / P:最終解答日 / Q:音声ファイル名<br>
+      R:ラベル（基本 / 標準 / 発展） / S:文法事項<br>
       <div style="margin-top:6px; color:#0f766e;">
         <strong>対応5形式：</strong>①客観4択空所補充 / ②語句整序 / ③連立完成（4択・適語補充自動判定） / ④正誤指摘 / ⑤適語補充
       </div>
@@ -622,6 +644,18 @@
         <label class="chk-pill-label lv-3"><input type="checkbox" value="3" checked onchange="updateAvailableCount()"> ほぼ覚え</label>
         <label class="chk-pill-label lv-4"><input type="checkbox" value="4" checked onchange="updateAvailableCount()"> 完璧</label>
       </div>
+    </div>
+
+    <!-- ラベルフィルター（基本・標準・発展） -->
+    <div class="setting-group">
+      <div class="filter-header-row">
+        <span>ラベルで絞り込む</span>
+        <div class="quick-filter-btns">
+          <button type="button" class="mini-btn" onclick="setAllCheckboxes('#label-checkboxes', true)">すべて選択</button>
+          <button type="button" class="mini-btn" onclick="setAllCheckboxes('#label-checkboxes', false)">すべて解除</button>
+        </div>
+      </div>
+      <div class="checkbox-pill-group" id="label-checkboxes"></div>
     </div>
 
     <!-- 問題形式フィルター -->
@@ -717,6 +751,7 @@
       <span id="progress-text">問題 1 / 10 (No.1)</span>
       <div class="meta-tags">
         <span class="mastery-pill lv-0" id="question-mastery">未学習</span>
+        <span class="label-pill diff-other hidden" id="question-label">基本</span>
         <span class="type-tag" id="question-type-badge">客観4択</span>
         <span class="part-tag" id="question-part">Part1</span>
         <span class="category-tag" id="question-chapter">第1章</span>
@@ -759,6 +794,7 @@
         </div>
       </div>
 
+      <div class="grammar-note-box hidden" id="grammar-note-text"></div>
       <div id="explanation-text"></div>
       <div class="translation-text" id="translation-text"></div>
     </div>
@@ -788,6 +824,15 @@
   const MASTERY_LABELS = ['未学習', '苦手', 'うろ覚え', 'ほぼ覚え', '完璧'];
   const CIRCLE_NUMS = ['①', '②', '③', '④'];
   const TYPE_ORDER = ['客観4択空所補充', '語句整序', '連立完成', '正誤指摘', '適語補充'];
+  const LABEL_ORDER = ['基本', '標準', '発展'];
+  const UNSET_LABEL = '未設定';
+
+  function getLabelCssClass(label) {
+    if (label === '基本') return 'diff-basic';
+    if (label === '標準') return 'diff-standard';
+    if (label === '発展') return 'diff-advanced';
+    return 'diff-other';
+  }
 
   let currentWorkbook = null;
   let currentFileName = '';
@@ -1100,6 +1145,11 @@
   function parseSheet(sheet) {
     const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
     const parsed = [];
+    const hasGrammarCol = rows.some((r, idx) => {
+      const cell = String(r[18] || '').trim();
+      if (idx === 0) return /文法事項/.test(cell);
+      return cell.length > 0;
+    });
 
     rows.forEach((row, rowIdx) => {
       // ヘッダー行スキップ
@@ -1178,6 +1228,18 @@
         normalizedAnswer = rawAns;
       }
 
+      const rawLabel = String(row[17] || '').trim();
+      const rawExp = String(row[12] || '').trim();
+      let grammarNote = String(row[18] || '').trim();
+      let explanationBody = rawExp;
+
+      // S列（文法事項）が使われていない旧形式シートでM列に改行がある場合、1行目を文法事項・2行目以降を解説として自動分離
+      if (!hasGrammarCol && !grammarNote && /\r?\n/.test(rawExp)) {
+        const expLines = rawExp.split(/\r?\n/);
+        grammarNote = expLines[0].trim();
+        explanationBody = expLines.slice(1).join('\n').trim();
+      }
+
       parsed.push({
         num: qNum,
         part,
@@ -1185,13 +1247,15 @@
         qType,
         mode,
         point,
+        label: rawLabel || UNSET_LABEL,
+        grammarNote,
         question: sentence,
         rawChoiceColG: c1,
         choices: choicesObj,
         orderWords,
         answer: normalizedAnswer,
         completedSentence: String(row[11] || '').trim(),
-        explanation: String(row[12] || '').trim(),
+        explanation: explanationBody,
         translation: String(row[13] || '').trim(),
         mastery: parseMasteryLevel(row[14]),
         lastAnswered: String(row[15] || '').trim(),
@@ -1269,6 +1333,7 @@
     const allParts = [...new Set(questionList.map(q => q.part))];
     const allChapters = [...new Set(questionList.map(q => q.chapter))];
     const allTypes = [...new Set(questionList.map(q => q.qType))];
+    const allLabels = [...new Set([...LABEL_ORDER, ...questionList.map(q => q.label || UNSET_LABEL)])];
     const minNum = Math.min(...questionList.map(q => q.num));
     const maxNum = Math.max(...questionList.map(q => q.num));
 
@@ -1277,6 +1342,7 @@
       baseFileName,
       sheetName,
       selectedMasteries: [0, 1, 2, 3, 4],
+      selectedLabels: allLabels,
       selectedTypes: allTypes,
       selectedParts: allParts,
       selectedChapters: allChapters,
@@ -1401,6 +1467,41 @@
 
     renderMasterySummary();
 
+    // ラベルチェックボックス（基本・標準・発展＋その他/未設定）
+    const labelCountMap = new Map();
+    questionList.forEach(q => {
+      const lb = q.label || UNSET_LABEL;
+      labelCountMap.set(lb, (labelCountMap.get(lb) || 0) + 1);
+    });
+    const extraLabels = Array.from(labelCountMap.keys()).filter(l => !LABEL_ORDER.includes(l) && l !== UNSET_LABEL);
+    const orderedLabels = [...LABEL_ORDER, ...extraLabels];
+    if (labelCountMap.has(UNSET_LABEL)) orderedLabels.push(UNSET_LABEL);
+
+    const labelContainer = document.getElementById('label-checkboxes');
+    labelContainer.innerHTML = '';
+    const savedLabels = Array.isArray(meta.selectedLabels) ? meta.selectedLabels : orderedLabels;
+
+    orderedLabels.forEach(lb => {
+      const labelEl = document.createElement('label');
+      labelEl.className = `chk-pill-label ${getLabelCssClass(lb)}`;
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = lb;
+      cb.checked = savedLabels.includes(lb);
+      cb.onchange = updateAvailableCount;
+
+      const textSpan = document.createElement('span');
+      textSpan.textContent = lb;
+      const countSpan = document.createElement('span');
+      countSpan.className = 'cat-count';
+      countSpan.textContent = `(${labelCountMap.get(lb) || 0})`;
+
+      labelEl.appendChild(cb);
+      labelEl.appendChild(textSpan);
+      labelEl.appendChild(countSpan);
+      labelContainer.appendChild(labelEl);
+    });
+
     // 問題形式チェックボックス
     const typeCountMap = new Map();
     questionList.forEach(q => typeCountMap.set(q.qType, (typeCountMap.get(q.qType) || 0) + 1));
@@ -1492,6 +1593,7 @@
 
   function getFilteredQuestions() {
     const selectedLevels = getCheckedValues('#mastery-checkboxes').map(v => parseInt(v, 10));
+    const selectedLabels = getCheckedValues('#label-checkboxes');
     const selectedTypes = getCheckedValues('#type-checkboxes');
     const selectedParts = getCheckedValues('#part-checkboxes');
     const selectedChapters = getCheckedValues('#chapter-checkboxes');
@@ -1500,6 +1602,7 @@
 
     return questionList.filter(q => {
       return selectedLevels.includes(q.mastery || 0)
+        && selectedLabels.includes(q.label || UNSET_LABEL)
         && selectedTypes.includes(q.qType)
         && selectedParts.includes(q.part)
         && selectedChapters.includes(q.chapter)
@@ -1547,6 +1650,9 @@
       if (getCheckedValues('#mastery-checkboxes').length === 0) {
         alert("習得度を1つ以上選択してください。"); return;
       }
+      if (getCheckedValues('#label-checkboxes').length === 0) {
+        alert("ラベルを1つ以上選択してください。"); return;
+      }
       if (getCheckedValues('#type-checkboxes').length === 0) {
         alert("問題形式を1つ以上選択してください。"); return;
       }
@@ -1565,6 +1671,7 @@
       try {
         const currentMeta = JSON.parse(localStorage.getItem(STORAGE_KEY_META) || '{}');
         currentMeta.selectedMasteries = getCheckedValues('#mastery-checkboxes').map(v => parseInt(v, 10));
+        currentMeta.selectedLabels = getCheckedValues('#label-checkboxes');
         currentMeta.selectedTypes = getCheckedValues('#type-checkboxes');
         currentMeta.selectedParts = getCheckedValues('#part-checkboxes');
         currentMeta.selectedChapters = Array.from(savedChapterSelection);
@@ -1718,6 +1825,15 @@
     const masteryPill = document.getElementById('question-mastery');
     masteryPill.textContent = MASTERY_LABELS[lv];
     masteryPill.className = `mastery-pill lv-${lv}`;
+
+    const labelPill = document.getElementById('question-label');
+    const qLabel = q.label || UNSET_LABEL;
+    if (qLabel && qLabel !== UNSET_LABEL) {
+      labelPill.textContent = qLabel;
+      labelPill.className = `label-pill ${getLabelCssClass(qLabel)}`;
+    } else {
+      labelPill.className = 'label-pill diff-other hidden';
+    }
 
     document.getElementById('instruction-hint').textContent = getInstructionText(q);
     document.getElementById('question-sentence').innerHTML = formatQuestionHtml(q.question, q.mode);
@@ -2146,10 +2262,27 @@
       sourceTag.className = 'audio-source-tag tts';
     }
 
-    const expText = q.explanation || '（解説なし）';
+    const grammarEl = document.getElementById('grammar-note-text');
+    const grammarText = (q.grammarNote || '').trim();
+    if (grammarText) {
+      grammarEl.innerHTML = `<strong>【文法事項】</strong><br>${escapeHtml(grammarText).replace(/\n/g, '<br>')}`;
+      grammarEl.classList.remove('hidden');
+    } else {
+      grammarEl.innerHTML = '';
+      grammarEl.classList.add('hidden');
+    }
+
+    const expEl = document.getElementById('explanation-text');
+    const expText = (q.explanation || '').trim();
+    if (expText) {
+      expEl.innerHTML = `<strong>【解説】</strong><br>${escapeHtml(expText).replace(/\n/g, '<br>')}`;
+      expEl.classList.remove('hidden');
+    } else {
+      expEl.innerHTML = '';
+      expEl.classList.add('hidden');
+    }
+
     const transText = q.translation || '（日本語訳なし）';
-    document.getElementById('explanation-text').innerHTML =
-      `<strong>【解説】</strong><br>${escapeHtml(expText).replace(/\n/g, '<br>')}`;
     document.getElementById('translation-text').innerHTML =
       `<strong>【日本語訳】</strong><br>${escapeHtml(transText).replace(/\n/g, '<br>')}`;
 
@@ -2248,7 +2381,7 @@
   }
 
   // ==========================================
-  // Excel書き出し（17列フォーマット完全互換）
+  // Excel書き出し（19列フォーマット：A〜S列）
   // ==========================================
   function exportToExcel() {
     if (!questionList || questionList.length === 0) {
@@ -2264,7 +2397,7 @@
       '問題番号', 'Part', '章', '問題形式', 'ポイント',
       '問題文', '選択肢① / 整序語句', '選択肢②', '選択肢③', '選択肢④',
       '解答', '完成英文', '解説', '日本語訳',
-      '習得度', '最終解答日', '音声ファイル名'
+      '習得度', '最終解答日', '音声ファイル名', 'ラベル', '文法事項'
     ]];
 
     questionList.forEach(q => {
@@ -2274,6 +2407,7 @@
       const colH = q.mode === 'order' ? '' : (q.choices['2'] || '');
       const colI = q.mode === 'order' ? '' : (q.choices['3'] || '');
       const colJ = q.mode === 'order' ? '' : (q.choices['4'] || '');
+      const colR = (q.label && q.label !== UNSET_LABEL) ? q.label : '';
 
       sheetData.push([
         q.num,
@@ -2292,7 +2426,9 @@
         q.translation || '',
         MASTERY_LABELS[q.mastery || 0],
         q.lastAnswered || '',
-        q.audioFile || ''
+        q.audioFile || '',
+        colR,
+        q.grammarNote || ''
       ]);
     });
 
